@@ -47,6 +47,8 @@ bool coverflow_enabled(void);
 void coverflow_set_enabled(bool on);
 bool coverflow_portrait(void);
 void coverflow_set_portrait(bool on);
+bool coverflow_scrollwheel(void);
+void coverflow_set_scrollwheel(bool on);
 
 // Puts the pull that opens the carousel on a page's grid -- the object its
 // tiles bubble their presses to. Only the Musica page asks for it. The gesture

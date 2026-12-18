@@ -1447,9 +1447,16 @@ static void track_artist_cb(lv_event_t *e) {
 
 static lv_obj_t *coverflow_switch;
 static lv_obj_t *coverflow_portrait_switch;
+static lv_obj_t *coverflow_wheel_row;
+
+static void coverflow_wheel_cb(lv_event_t *e) {
+	coverflow_set_scrollwheel(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
 
 static void coverflow_portrait_cb(lv_event_t *e) {
-	coverflow_set_portrait(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	bool portrait = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	coverflow_set_portrait(portrait);
+	lv_obj_set_hidden(coverflow_wheel_row, !portrait);
 }
 
 static void coverflow_cb(lv_event_t *e) {
@@ -1523,6 +1530,10 @@ static void build_library_page(gui_config_t *cfg) {
 	settingsrow_toggle(container, "cover_flow", &coverflow_switch, coverflow_cb);
 	settingsrow_toggle(container, "cover_flow_portrait", &coverflow_portrait_switch, coverflow_portrait_cb);
 	if (coverflow_portrait()) lv_obj_add_state(coverflow_portrait_switch, LV_STATE_CHECKED);
+	lv_obj_t *wheel_switch;
+	coverflow_wheel_row = settingsrow_toggle(container, "cover_flow_wheel", &wheel_switch, coverflow_wheel_cb);
+	if (coverflow_scrollwheel()) lv_obj_add_state(wheel_switch, LV_STATE_CHECKED);
+	lv_obj_set_hidden(coverflow_wheel_row, !coverflow_portrait());
 	option_note(container, "cover_flow_note");
 	if (coverflow_enabled()) {
 		lv_obj_add_state(coverflow_switch, LV_STATE_CHECKED);

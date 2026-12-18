@@ -61,7 +61,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - The cover fills the top of the screen, with the same picture blurred behind the controls.
 - **Three layouts** - Standard, Waveform (the progress bar becomes the waveform of the track) and Alternative.
 - **Cover colour** - the buttons and the bar take the main colour of the cover.
-- **CoverFlow** - swipe up from the bottom edge of the Music page to flip through your albums.
+- **CoverFlow** - swipe up from the bottom edge of the Music page to flip through your albums. Enable **Portrait Cover Flow** to reveal **Display scrollwheel**. Turn the ring clockwise to move forward or counterclockwise to go back. Tap the cover or the centre of the ring to see the selected album’s tracks.
 - **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 

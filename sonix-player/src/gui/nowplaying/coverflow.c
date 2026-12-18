@@ -1,5 +1,6 @@
 #include "coverflow.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,6 +178,8 @@ static int32_t scroll;
 static int32_t scroll_max;
 static int centre;
 static bool portrait;
+static lv_obj_t *wheel;
+static int wheel_radius, wheel_inner, wheel_y;
 static int mid_x;
 static int mid_y;
 static int pitch_far;
@@ -225,6 +228,15 @@ bool coverflow_portrait(void) {
 
 void coverflow_set_portrait(bool on) {
 	config_set_int("library", "coverflow_portrait", on);
+	config_save();
+}
+
+bool coverflow_scrollwheel(void) {
+	return config_get_int("library", "coverflow_scrollwheel", 0) != 0;
+}
+
+void coverflow_set_scrollwheel(bool on) {
+	config_set_int("library", "coverflow_scrollwheel", on);
 	config_save();
 }
 
@@ -1511,7 +1523,7 @@ static bool sheet_prepare(void) {
 	if (sheet_ready) {
 		return true;
 	}
-	if (portrait != coverflow_portrait()) sheet_layout();
+
 	if (!library_is_open()) {
 		gui_notify_no_card();
 		return false;
@@ -1522,6 +1534,7 @@ static bool sheet_prepare(void) {
 
 	albums = library_index_open(LIBRARY_LIST_ALBUMS, LIBRARY_FILTER_NONE, NULL, LIBRARY_ORDER_DEFAULT, false);
 	album_count = albums ? library_index_count(albums) : 0;
+	sheet_layout();
 	scroll_max = album_count > 0 ? (int32_t)(album_count - 1) << 16 : 0;
 	window_first = -1;
 	window_count = 0;
@@ -1754,7 +1767,27 @@ static void settle_scroll(int32_t velocity) {
 	lv_anim_start(&a);
 }
 
+static bool wheel_centre_hit(lv_point_t point) {
+	int x = point.x - sheet_w / 2;
+	int y = point.y - wheel_y - lv_obj_get_y(sheet);
+	return x * x + y * y < wheel_inner * wheel_inner;
+}
+
+// Screen y increases downwards, so clockwise travel advances the album.
+static bool wheel_angle(lv_point_t point, float *angle) {
+	int x = point.x - sheet_w / 2;
+	int y = point.y - wheel_y - lv_obj_get_y(sheet);
+	int d2 = x * x + y * y;
+	int inner = wheel_inner - 12;
+	int outer = wheel_radius + 12;
+	if (d2 < inner * inner || d2 > outer * outer) return false;
+	*angle = atan2f(y, x);
+	return true;
+}
+
 static void column_drag_cb(lv_event_t *e) {
+	static bool turning, have_angle, centre_press;
+	static float last_angle;
 	static cf_drag_t drag;
 
 	lv_indev_t *indev = lv_indev_active();
@@ -1768,6 +1801,8 @@ static void column_drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_PRESSED) {
 		lv_anim_delete(NULL, scroll_anim_cb);
+		centre_press = wheel_radius && wheel_centre_hit(point);
+		turning = have_angle = wheel_radius && !centre_press && wheel_angle(point, &last_angle);
 		drag = (cf_drag_t){
 			.start = point,
 			.scroll_at_press = scroll,
@@ -1783,6 +1818,49 @@ static void column_drag_cb(lv_event_t *e) {
 	if (code == LV_EVENT_PRESS_LOST) {
 		drag.tracking = false;
 		settle_scroll(0);
+		return;
+	}
+
+	// Keep the gesture assigned to where it began, even if it crosses the ring.
+	if (centre_press) {
+		if (abs(point.x - drag.start.x) >= CF_DRAG_COMMIT_PX ||
+			abs(point.y - drag.start.y) >= CF_DRAG_COMMIT_PX || !wheel_centre_hit(point)) {
+			drag.tracking = false;
+			settle_scroll(0);
+		} else if (code == LV_EVENT_RELEASED) {
+			drag.tracking = false;
+			if (!player_sheet_drag_active() && !switcher_back_drag_active()) {
+				scroll_set(centre * CF_ONE);
+				flip_open();
+			} else {
+				settle_scroll(0);
+			}
+		}
+		return;
+	}
+
+	if (turning) {
+		if (code == LV_EVENT_RELEASED) {
+			drag.tracking = false;
+			settle_scroll(0);
+			return;
+		}
+		float angle;
+		if (!wheel_angle(point, &angle)) {
+			have_angle = false;
+			return;
+		}
+		if (have_angle) {
+			const float pi = 3.14159265f;
+			float delta = angle - last_angle;
+			if (delta > pi) delta -= 2 * pi;
+			if (delta < -pi) delta += 2 * pi;
+			// Twelve albums per revolution. Apply increments so reversing
+			// at either end of the library responds immediately.
+			scroll_set((int64_t)scroll + lroundf(delta * (6 * CF_ONE / pi)));
+		}
+		last_angle = angle;
+		have_angle = true;
 		return;
 	}
 
@@ -2005,6 +2083,7 @@ void coverflow_attach_edge(lv_obj_t *grid, gui_config_t *cfg) {
 static void refresh_theme(void) {
 	lv_obj_set_style_text_color(title_label, theme()->text_primary, 0);
 	lv_obj_set_style_bg_color(bar_grip, theme()->text_primary, 0);
+	lv_obj_set_style_border_color(wheel, theme()->text_primary, 0);
 	for (int i = 0; i < back_rows_count; i++) {
 		cf_back_row_t *row = &back_rows[i];
 		back_row_release(row);
@@ -2032,19 +2111,33 @@ static void refresh_theme(void) {
 
 static void sheet_layout(void) {
 	portrait = coverflow_portrait();
+	bool show_wheel = portrait && album_count > 0 && coverflow_scrollwheel();
+	lv_obj_set_hidden(wheel, !show_wheel);
+	wheel_radius = 0;
 	back_width = LV_MIN(CF_BACK_W_MAX, portrait ? sheet_w - 64 : sheet_h - 96);
 	lv_obj_set_width(back_body, back_width - 2 * CF_BACK_PAD);
 	lv_obj_set_flex_flow(back_list, portrait ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
 	lv_obj_set_scroll_dir(back_list, portrait ? LV_DIR_VER : LV_DIR_HOR);
 	if (portrait) {
-		const int artwork_top = LV_MAX(CF_BAR_HIT_H, sheet_h / 3 - CF_MID_W / 2);
+		const int artwork_top = show_wheel ? CF_BAR_HIT_H + 20 : LV_MAX(CF_BAR_HIT_H, sheet_h / 3 - CF_MID_W / 2);
 		lv_obj_set_size(viewport, sheet_w, CF_MID_W * 116 / 100 + 12);
 		lv_obj_set_pos(viewport, 0, artwork_top);
 		mid_x = sheet_w / 2;
 		mid_y = (CF_MID_W * 116 / 100 + 12) / 2;
 		pitch_far = 45;
 		lv_obj_set_width(caption, sheet_w - 48);
-		lv_obj_align(caption, LV_ALIGN_TOP_MID, 0, artwork_top + 2 * mid_y + 8);
+		int caption_top = artwork_top + 2 * mid_y + 8;
+		lv_obj_align(caption, LV_ALIGN_TOP_MID, 0, caption_top);
+		if (show_wheel) {
+			int caption_bottom = caption_top + lv_font_get_line_height(&font_ui_24_bold) + 7
+								 + lv_font_get_line_height(&font_ui_18);
+			wheel_radius = LV_MIN(sheet_w / 3, (sheet_h - caption_bottom - 56) / 2);
+			wheel_inner = wheel_radius * 43 / 100;
+			wheel_y = (caption_bottom + sheet_h) / 2;
+			lv_obj_set_size(wheel, 2 * wheel_radius, 2 * wheel_radius);
+			lv_obj_set_style_border_width(wheel, wheel_radius - wheel_inner, 0);
+			lv_obj_align(wheel, LV_ALIGN_TOP_MID, 0, wheel_y - wheel_radius);
+		}
 		lv_obj_set_style_transform_rotation(caption, 0, 0);
 	} else {
 		int artwork_margin = 46;
@@ -2150,6 +2243,13 @@ void coverflow_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(artist_label, &font_ui_18, 0);
 	lv_obj_add_style(artist_label, &theme_style_text_dim, 0);
 	lv_label_set_long_mode(artist_label, LV_LABEL_LONG_DOT);
+
+	wheel = lv_obj_create(sheet);
+	lv_obj_remove_style_all(wheel);
+	lv_obj_set_clickable(wheel, false);
+	lv_obj_set_scrollable(wheel, false);
+	lv_obj_set_style_radius(wheel, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_opa(wheel, LV_OPA_20 * 3 / 4, 0);
 
 	empty_label = lv_label_create(sheet);
 	lv_label_set_long_mode(empty_label, LV_LABEL_LONG_WRAP);
