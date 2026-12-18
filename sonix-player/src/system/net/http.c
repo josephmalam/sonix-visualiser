@@ -860,6 +860,10 @@ bool http_request(const char *url, const http_req_t *req, char **out, size_t *ou
 // streaming
 // ---------------------------------------------------------------------------
 
+// Podcast enclosure URLs can pass through several analytics services before
+// the publisher redirects to its audio CDN.
+#define HTTP_STREAM_MAX_REDIRECTS 12
+
 // A conn_t view of a stream, so the reading code below is the same code the
 // rest of the file uses.
 static conn_t stream_conn(http_stream_t *st) {
@@ -916,6 +920,7 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 		return false;
 	}
 	if (status != 200) {
+		if (status > 0) set_last_error(tr("http_server_answered"), status);
 		conn_close(&conn);
 		return false;
 	}
@@ -960,13 +965,17 @@ bool http_stream_open(http_stream_t *st, const char *url, int timeout_secs) {
 	char current[2600];
 	snprintf(current, sizeof(current), "%s", url);
 
-	for (int hop = 0; hop <= HTTP_MAX_REDIRECTS; hop++) {
+	for (int hop = 0; hop <= HTTP_STREAM_MAX_REDIRECTS; hop++) {
 		int status = 0;
 		char location[2048] = "";
 		if (stream_open_once(st, current, timeout_secs, &status, location, sizeof(location))) {
 			return true;
 		}
 		if (status < 300 || status >= 400 || !location[0]) {
+			return false;
+		}
+		if (hop == HTTP_STREAM_MAX_REDIRECTS) {
+			fprintf(stderr, "http: stream exceeded %d redirects\n", HTTP_STREAM_MAX_REDIRECTS);
 			return false;
 		}
 
