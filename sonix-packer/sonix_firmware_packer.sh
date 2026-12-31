@@ -715,6 +715,12 @@ build_one() {
 	say "${YELLOW}###############################${NC}"
 	say ""
 
+	# R1 units shipped with stock 2.0 check this marker (Sonix Player v1.3.1).
+	if [ "$MODEL_DIR" = "R1" ] && [ ! -e "$OTA_DIR/ota_compatibility.in" ]; then
+		printf '%s\n' 'compatibility=hiby_r1_x1600_auto_rf_auto' > "$OTA_DIR/ota_compatibility.in" ||
+			die "cannot write the R1 compatibility marker."
+	fi
+
 	step "[$MODEL_NAME] writing $(basename "$OUTPUT_UPT")"
 	rm -f "$OUTPUT_UPT"
 	"$ISO_TOOL" -o "$OUTPUT_UPT" -J -r "$WORK_DIR" > /dev/null 2>&1
